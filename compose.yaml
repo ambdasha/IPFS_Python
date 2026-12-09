@@ -1,0 +1,79 @@
+x-db: &db
+  image: postgres:16-alpine
+  environment:
+    POSTGRES_DB: ipfs
+    POSTGRES_USER: ipfs
+    POSTGRES_PASSWORD: ipfs_password
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U ipfs -d ipfs"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+x-app: &app
+  build: .
+  image: mini-ipfs-python:local
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+    interval: 3s
+    timeout: 3s
+    retries: 30
+
+services:
+  db1:
+    <<: *db
+    volumes: ["db1-data:/var/lib/postgresql/data"]
+  db2:
+    <<: *db
+    volumes: ["db2-data:/var/lib/postgresql/data"]
+  ipfs-node-1:
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs_password@db1:5432/ipfs
+      IPFS_SELF_URL: http://ipfs-node-1:8000
+      IPFS_PEER: http://ipfs-node-2:8000
+    ports: ["127.0.0.1:8001:8000"]
+    depends_on:
+      db1:
+        condition: service_healthy
+  ipfs-node-2:
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs_password@db2:5432/ipfs
+      IPFS_SELF_URL: http://ipfs-node-2:8000
+      IPFS_PEER: http://ipfs-node-1:8000
+    ports: ["127.0.0.1:8002:8000"]
+    depends_on:
+      db2:
+        condition: service_healthy
+  uploader:
+    <<: *app
+    command: ["uvicorn", "uploader.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      IPFS_NODE_URL: http://ipfs-node-1:8000
+    ports: ["127.0.0.1:8003:8000"]
+    depends_on:
+      ipfs-node-1:
+        condition: service_healthy
+      ipfs-node-2:
+        condition: service_healthy
+  db3:
+    <<: *db
+    profiles: ["extra"]
+    volumes: ["db3-data:/var/lib/postgresql/data"]
+  ipfs-node-3:
+    <<: *app
+    profiles: ["extra"]
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs_password@db3:5432/ipfs
+      IPFS_SELF_URL: http://ipfs-node-3:8000
+      IPFS_PEER: http://ipfs-node-1:8000
+    ports: ["127.0.0.1:8004:8000"]
+    depends_on:
+      db3:
+        condition: service_healthy
+
+volumes:
+  db1-data:
+  db2-data:
+  db3-data:
